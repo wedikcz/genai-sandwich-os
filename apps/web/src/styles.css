@@ -24,6 +24,7 @@ nav a[data-status="active"], nav a:hover { color: #fff; background: #171d29; }
 input,textarea { width:100%; border:1px solid #30384a; background:#080c14; color:#e9eef7; border-radius:8px; padding:10px 12px; }
 textarea { resize:vertical; } button { border:0; border-radius:8px; background:#68d3aa; color:#07110d; font-weight:700; padding:10px 14px; cursor:pointer; }
 button:disabled { opacity:.55; cursor:not-allowed; } button.small { padding:6px 10px; margin-left:auto; }
+button.danger { background:#7a2f3b; color:#fff; }
 .list { display:grid; gap:8px; }.list article { display:flex; align-items:center; gap:10px; border-top:1px solid #202738; padding-top:10px; }
 .list article p { margin:4px 0 0; flex-basis:100%; }.list article strong { flex:1; }.list article span { color:#9da9bc; font-size:.8rem; }
 @media (max-width:900px){.app-shell{grid-template-columns:1fr}.app-shell aside{border-right:0;border-bottom:1px solid #202738}.app-shell aside nav{grid-template-columns:repeat(4,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two-column{grid-template-columns:1fr}}

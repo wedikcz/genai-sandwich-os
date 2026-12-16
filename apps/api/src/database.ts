@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 
 export interface ModelInput {
@@ -21,12 +22,17 @@ export interface ModelInput {
 export class LocalDatabase {
   readonly db: DatabaseSync;
 
-  constructor(path = process.env.DB_PATH ?? resolve(process.cwd(), "../../data/genai-sandwich.db")) {
+  constructor(path = process.env.DB_PATH ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../../data/genai-sandwich.db")) {
     mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.migrate();
+    try {
+      this.db.exec("PRAGMA foreign_keys = ON");
+      this.db.exec("PRAGMA journal_mode = WAL");
+      this.migrate();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   close() {
@@ -34,7 +40,14 @@ export class LocalDatabase {
   }
 
   private migrate() {
-    this.db.exec(`
+    const currentVersion = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+    if (currentVersion > 2) {
+      throw new Error(`Database schema version ${currentVersion} is newer than this application supports`);
+    }
+
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec(`
       CREATE TABLE IF NOT EXISTS models (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -98,6 +111,7 @@ export class LocalDatabase {
       CREATE TABLE IF NOT EXISTS workflow_steps (
         id TEXT PRIMARY KEY,
         run_id TEXT NOT NULL,
+        step_order INTEGER NOT NULL DEFAULT 0,
         phase TEXT NOT NULL,
         state TEXT NOT NULL,
         output TEXT,
@@ -123,7 +137,25 @@ export class LocalDatabase {
         status TEXT NOT NULL DEFAULT 'UNKNOWN',
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
       );
-    `);
+      `);
+      const stepColumns = this.all<{ name: string }>("PRAGMA table_info(workflow_steps)");
+      if (!stepColumns.some((column) => column.name === "step_order")) {
+        this.db.exec("ALTER TABLE workflow_steps ADD COLUMN step_order INTEGER NOT NULL DEFAULT 0");
+        this.db.exec(`
+          WITH ordered_steps AS (
+            SELECT id, ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY rowid) - 1 AS position
+            FROM workflow_steps
+          )
+          UPDATE workflow_steps
+          SET step_order = (SELECT position FROM ordered_steps WHERE ordered_steps.id = workflow_steps.id)
+        `);
+      }
+      this.db.exec("PRAGMA user_version = 2");
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   private row<T>(sql: string, params: SQLInputValue[] = []): T | undefined {
@@ -132,6 +164,18 @@ export class LocalDatabase {
 
   private all<T>(sql: string, params: SQLInputValue[] = []): T[] {
     return this.db.prepare(sql).all(...params) as T[];
+  }
+
+  private transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   audit(action: string, actor: string, resourceType: string, resourceId: string | null, payload: unknown = {}) {
@@ -166,25 +210,29 @@ export class LocalDatabase {
 
   createModel(input: ModelInput) {
     const id = randomUUID();
-    this.db.prepare(`
-      INSERT INTO models (
-        id, name, version, provider, license, capabilities, parameters, quantization,
-        ram_gb, vram_gb, hash, download_source, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id, input.name, input.version ?? "unknown", input.provider, input.license,
-      JSON.stringify(input.capabilities ?? []), input.parameters ?? null,
-      input.quantization ?? null, input.ramGb ?? null, input.vramGb ?? null,
-      input.hash ?? null, input.downloadSource ?? null, input.status ?? "UNKNOWN"
-    );
-    this.audit("model.created", "local-user", "model", id, { name: input.name });
-    return this.listModels().find((model) => model.id === id);
+    return this.transaction(() => {
+      this.db.prepare(`
+        INSERT INTO models (
+          id, name, version, provider, license, capabilities, parameters, quantization,
+          ram_gb, vram_gb, hash, download_source, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id, input.name, input.version ?? "unknown", input.provider, input.license,
+        JSON.stringify(input.capabilities ?? []), input.parameters ?? null,
+        input.quantization ?? null, input.ramGb ?? null, input.vramGb ?? null,
+        input.hash ?? null, input.downloadSource ?? null, input.status ?? "UNKNOWN"
+      );
+      this.audit("model.created", "local-unauthenticated", "model", id, { name: input.name });
+      return this.listModels().find((model) => model.id === id);
+    });
   }
 
   deleteModel(id: string) {
-    const result = this.db.prepare("DELETE FROM models WHERE id = ?").run(id);
-    if (result.changes) this.audit("model.deleted", "local-user", "model", id);
-    return result.changes > 0;
+    return this.transaction(() => {
+      const result = this.db.prepare("DELETE FROM models WHERE id = ?").run(id);
+      if (result.changes) this.audit("model.deleted", "local-unauthenticated", "model", id);
+      return result.changes > 0;
+    });
   }
 
   createKnowledgeDocument(input: {
@@ -197,35 +245,38 @@ export class LocalDatabase {
     const id = randomUUID();
     const hash = createHash("sha256").update(input.content).digest("hex");
     const metadata = JSON.stringify(input.metadata ?? {});
-    this.db.prepare(`
-      INSERT INTO knowledge_documents (
-        id, title, content_hash, source, mime_type, metadata
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, input.title, hash, input.source ?? "local", input.mimeType ?? "text/plain", metadata);
-
     const chunks = this.chunkText(input.content);
-    const insertChunk = this.db.prepare(
-      "INSERT INTO knowledge_chunks (id, document_id, chunk_index, content) VALUES (?, ?, ?, ?)"
-    );
-    const insertFts = this.db.prepare(
-      "INSERT INTO knowledge_fts (title, content, document_id) VALUES (?, ?, ?)"
-    );
-    for (let index = 0; index < chunks.length; index += 1) {
-      insertChunk.run(randomUUID(), id, index, chunks[index]);
-    }
-    insertFts.run(input.title, input.content, id);
-    this.audit("knowledge.document.created", "local-user", "knowledge_document", id, {
-      title: input.title,
-      hash,
-      chunkCount: chunks.length
+    this.transaction(() => {
+      this.db.prepare(`
+        INSERT INTO knowledge_documents (
+          id, title, content_hash, source, mime_type, metadata
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `).run(id, input.title, hash, input.source ?? "local", input.mimeType ?? "text/plain", metadata);
+
+      const insertChunk = this.db.prepare(
+        "INSERT INTO knowledge_chunks (id, document_id, chunk_index, content) VALUES (?, ?, ?, ?)"
+      );
+      const insertFts = this.db.prepare(
+        "INSERT INTO knowledge_fts (title, content, document_id) VALUES (?, ?, ?)"
+      );
+      for (let index = 0; index < chunks.length; index += 1) {
+        insertChunk.run(randomUUID(), id, index, chunks[index]);
+      }
+      insertFts.run(input.title, input.content, id);
+      this.audit("knowledge.document.created", "local-unauthenticated", "knowledge_document", id, {
+        title: input.title,
+        hash,
+        chunkCount: chunks.length
+      });
     });
     return this.row<Record<string, unknown>>("SELECT * FROM knowledge_documents WHERE id = ?", [id]);
   }
 
   private chunkText(content: string, size = 800) {
     const chunks: string[] = [];
-    for (let index = 0; index < content.length; index += size) {
-      chunks.push(content.slice(index, index + size));
+    const characters = Array.from(content);
+    for (let index = 0; index < characters.length; index += size) {
+      chunks.push(characters.slice(index, index + size).join(""));
     }
     return chunks.length ? chunks : [""];
   }
@@ -243,31 +294,35 @@ export class LocalDatabase {
   searchKnowledge(query: string) {
     const escaped = query.replaceAll('"', '""');
     return this.all<{
-      title: string; content: string; document_id: string;
+      title: string; excerpt: string; document_id: string;
     }>(
-      "SELECT title, content, document_id FROM knowledge_fts WHERE knowledge_fts MATCH ? LIMIT 20",
+      "SELECT title, snippet(knowledge_fts, 1, '', '...', '...', 24) AS excerpt, document_id FROM knowledge_fts WHERE knowledge_fts MATCH ? LIMIT 20",
       [`"${escaped}"`]
     ).map((row) => ({
       documentId: row.document_id,
       title: row.title,
-      excerpt: row.content.slice(0, 300)
+      excerpt: row.excerpt
     }));
   }
 
   deleteKnowledgeDocument(id: string) {
-    this.db.prepare("DELETE FROM knowledge_fts WHERE document_id = ?").run(id);
-    const result = this.db.prepare("DELETE FROM knowledge_documents WHERE id = ?").run(id);
-    if (result.changes) this.audit("knowledge.document.deleted", "local-user", "knowledge_document", id);
-    return result.changes > 0;
+    return this.transaction(() => {
+      this.db.prepare("DELETE FROM knowledge_fts WHERE document_id = ?").run(id);
+      const result = this.db.prepare("DELETE FROM knowledge_documents WHERE id = ?").run(id);
+      if (result.changes) this.audit("knowledge.document.deleted", "local-unauthenticated", "knowledge_document", id);
+      return result.changes > 0;
+    });
   }
 
   createWorkflow(name: string, steps: string[]) {
     const id = randomUUID();
-    this.db.prepare("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)").run(
-      id, name, JSON.stringify({ steps })
-    );
-    this.audit("workflow.created", "local-user", "workflow", id, { name, steps });
-    return this.row<Record<string, unknown>>("SELECT * FROM workflows WHERE id = ?", [id]);
+    return this.transaction(() => {
+      this.db.prepare("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)").run(
+        id, name, JSON.stringify({ steps })
+      );
+      this.audit("workflow.created", "local-unauthenticated", "workflow", id, { name, steps });
+      return this.row<Record<string, unknown>>("SELECT * FROM workflows WHERE id = ?", [id]);
+    });
   }
 
   listWorkflows() {
@@ -275,24 +330,27 @@ export class LocalDatabase {
   }
 
   createRun(workflowId: string, budget?: number) {
-    const workflow = this.row<{ id: string; name: string; definition: string }>(
-      "SELECT * FROM workflows WHERE id = ?", [workflowId]
-    );
-    if (!workflow) throw new Error("Workflow not found");
-    const runId = randomUUID();
-    this.db.prepare(
-      "INSERT INTO workflow_runs (id, workflow_id, state, budget) VALUES (?, ?, 'PREPARING', ?)"
-    ).run(runId, workflowId, budget ?? null);
+    return this.transaction(() => {
+      const workflow = this.row<{ id: string; name: string; definition: string }>(
+        "SELECT * FROM workflows WHERE id = ?", [workflowId]
+      );
+      if (!workflow) throw new Error("Workflow not found");
+      const runId = randomUUID();
+      this.db.prepare(
+        "INSERT INTO workflow_runs (id, workflow_id, state, budget) VALUES (?, ?, 'PREPARING', ?)"
+      ).run(runId, workflowId, budget ?? null);
 
-    const phases = JSON.parse(workflow.definition).steps as string[];
-    const insert = this.db.prepare(
-      "INSERT INTO workflow_steps (id, run_id, phase, state) VALUES (?, ?, ?, 'PENDING')"
-    );
-    for (const phase of phases.length ? phases : ["PLAN", "ROUTE", "EXECUTE", "VERIFY", "CRITIQUE", "REFINE", "FINALIZE"]) {
-      insert.run(randomUUID(), runId, phase);
-    }
-    this.audit("workflow.run.preparing", "local-user", "workflow_run", runId, { workflowId });
-    return this.getRun(runId);
+      const phases = JSON.parse(workflow.definition).steps as string[];
+      const insert = this.db.prepare(
+        "INSERT INTO workflow_steps (id, run_id, step_order, phase, state) VALUES (?, ?, ?, ?, 'PENDING')"
+      );
+      const orderedPhases = phases.length ? phases : ["PLAN", "ROUTE", "EXECUTE", "VERIFY", "CRITIQUE", "REFINE", "FINALIZE"];
+      for (let index = 0; index < orderedPhases.length; index += 1) {
+        insert.run(randomUUID(), runId, index, orderedPhases[index]);
+      }
+      this.audit("workflow.run.preparing", "local-unauthenticated", "workflow_run", runId, { workflowId });
+      return this.getRun(runId);
+    });
   }
 
   getRun(id: string) {
@@ -301,7 +359,7 @@ export class LocalDatabase {
     return {
       ...run,
       steps: this.all<Record<string, unknown>>(
-        "SELECT * FROM workflow_steps WHERE run_id = ? ORDER BY started_at", [id]
+        "SELECT * FROM workflow_steps WHERE run_id = ? ORDER BY step_order", [id]
       )
     };
   }
@@ -312,23 +370,25 @@ export class LocalDatabase {
     );
   }
 
-  setRunState(id: string, state: "PAUSED" | "PREPARING" | "CANCELLED") {
-    const run = this.row<{ id: string; state: string }>(
-      "SELECT id, state FROM workflow_runs WHERE id = ?", [id]
-    );
-    if (!run) return false;
-    const allowed =
-      (run.state === "PREPARING" && (state === "PAUSED" || state === "CANCELLED")) ||
-      (run.state === "PAUSED" && (state === "PREPARING" || state === "CANCELLED"));
-    if (!allowed) return false;
-    this.db.prepare("UPDATE workflow_runs SET state = ?, updated_at = ? WHERE id = ?")
-      .run(state, new Date().toISOString(), id);
-    if (state === "CANCELLED") {
-      this.db.prepare("UPDATE workflow_steps SET state = 'CANCELLED', finished_at = ? WHERE run_id = ?")
-        .run(new Date().toISOString(), id);
-    }
-    this.audit(`workflow.run.${state.toLowerCase()}`, "local-user", "workflow_run", id);
-    return true;
+  setRunState(id: string, state: "PAUSED" | "PREPARING" | "CANCELLED"): "updated" | "not_found" | "conflict" {
+    return this.transaction(() => {
+      const run = this.row<{ id: string; state: string }>(
+        "SELECT id, state FROM workflow_runs WHERE id = ?", [id]
+      );
+      if (!run) return "not_found";
+      const allowed =
+        (run.state === "PREPARING" && (state === "PAUSED" || state === "CANCELLED")) ||
+        (run.state === "PAUSED" && (state === "PREPARING" || state === "CANCELLED"));
+      if (!allowed) return "conflict";
+      this.db.prepare("UPDATE workflow_runs SET state = ?, updated_at = ? WHERE id = ?")
+        .run(state, new Date().toISOString(), id);
+      if (state === "CANCELLED") {
+        this.db.prepare("UPDATE workflow_steps SET state = 'CANCELLED', finished_at = ? WHERE run_id = ? AND state = 'PENDING'")
+          .run(new Date().toISOString(), id);
+      }
+      this.audit(`workflow.run.${state.toLowerCase()}`, "local-unauthenticated", "workflow_run", id);
+      return "updated";
+    });
   }
 
   listAudit(limit = 100) {

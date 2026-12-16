@@ -1,4 +1,7 @@
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { dirname, extname, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   createApp,
   createRouter,
@@ -8,14 +11,32 @@ import {
   getMethod,
   getRouterParam,
   readBody,
+  send,
   setHeader,
   setResponseStatus,
   toNodeListener
 } from "h3";
-import { LocalDatabase, type ModelInput } from "./database";
+import { LocalDatabase, type ModelInput } from "./database.js";
 
 const port = Number(process.env.PORT ?? 3001);
+const host = process.env.HOST ?? "127.0.0.1";
 const database = new LocalDatabase();
+const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
+const contentTypes: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".gif": "image/gif",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2"
+};
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -27,17 +48,20 @@ const app = createApp({
   }
 });
 
-const allowedOrigins = new Set([
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:3000",
-  "http://127.0.0.1:3000"
-]);
+const allowedOrigins = new Set(
+  (process.env.ALLOWED_ORIGINS ??
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
 
 app.use(defineEventHandler((event) => {
   setHeader(event, "x-content-type-options", "nosniff");
   setHeader(event, "x-frame-options", "DENY");
   setHeader(event, "referrer-policy", "no-referrer");
+  setHeader(event, "content-security-policy", "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'");
+  setHeader(event, "permissions-policy", "camera=(), microphone=(), geolocation=()");
   setHeader(event, "access-control-allow-methods", "GET,POST,PATCH,DELETE,OPTIONS");
   setHeader(event, "access-control-allow-headers", "content-type");
   const origin = getHeader(event, "origin");
@@ -69,16 +93,21 @@ router.post("/api/models", defineEventHandler(async (event) => {
   if (!isPlainObject(body)) {
     throw createError({ statusCode: 400, statusMessage: "Request body must be a JSON object" });
   }
-  if (!body.name || !body.provider || !body.license) {
+  for (const field of ["name", "version", "provider", "license", "parameters", "quantization", "hash", "downloadSource"] as const) {
+    if (body[field] !== undefined && typeof body[field] !== "string") {
+      throw createError({ statusCode: 400, statusMessage: `${field} must be a string` });
+    }
+  }
+  if (!body.name?.trim() || !body.provider?.trim() || !body.license?.trim()) {
     throw createError({ statusCode: 400, statusMessage: "name, provider, and license are required" });
   }
-  if (body.status && !["AVAILABLE", "DOWNLOADING", "UNAVAILABLE", "UNKNOWN"].includes(body.status)) {
-    throw createError({ statusCode: 400, statusMessage: "Invalid model status" });
+  if (body.status !== undefined && body.status !== "UNKNOWN") {
+    throw createError({ statusCode: 400, statusMessage: "Model availability is probe-managed and currently UNKNOWN" });
   }
   if (!Array.isArray(body.capabilities ?? [])) {
     throw createError({ statusCode: 400, statusMessage: "capabilities must be an array" });
   }
-  if (!body.capabilities?.every((capability) => typeof capability === "string")) {
+  if (body.capabilities && !body.capabilities.every((capability) => typeof capability === "string")) {
     throw createError({ statusCode: 400, statusMessage: "capabilities must contain strings" });
   }
   for (const field of ["ramGb", "vramGb"] as const) {
@@ -114,23 +143,27 @@ router.post("/api/knowledge/documents", defineEventHandler(async (event) => {
   if (typeof body.title !== "string" || typeof body.content !== "string") {
     throw createError({ statusCode: 400, statusMessage: "title and content must be strings" });
   }
-  if (!body.title || !body.content) {
+  if (!body.title.trim() || !body.content) {
     throw createError({ statusCode: 400, statusMessage: "title and content are required" });
   }
-  if (body.content.length > 2_000_000) {
+  if ((body.source !== undefined && typeof body.source !== "string") ||
+      (body.mimeType !== undefined && typeof body.mimeType !== "string") ||
+      (body.metadata !== undefined && !isPlainObject(body.metadata))) {
+    throw createError({ statusCode: 400, statusMessage: "source and mimeType must be strings and metadata must be an object" });
+  }
+  if (Buffer.byteLength(body.content, "utf8") > 2_000_000) {
     throw createError({ statusCode: 413, statusMessage: "Document exceeds 2 MB limit" });
   }
   setResponseStatus(event, 201);
   return database.createKnowledgeDocument(body);
 }));
 router.get("/api/knowledge/search", defineEventHandler((event) => {
-  try {
-    const query = new URL(event.req.url ?? "", "http://localhost").searchParams.get("q");
-    if (!query) return [];
-    return database.searchKnowledge(query);
-  } catch {
-    throw createError({ statusCode: 400, statusMessage: "Invalid search query" });
+  const query = new URL(event.req.url ?? "/", "http://localhost").searchParams.get("q");
+  if (!query) return [];
+  if (query.length > 1000) {
+    throw createError({ statusCode: 400, statusMessage: "Search query must be 1000 characters or fewer" });
   }
+  return database.searchKnowledge(query);
 }));
 router.delete("/api/knowledge/documents/:id", defineEventHandler((event) => {
   const id = getRouterParam(event, "id");
@@ -148,12 +181,14 @@ router.post("/api/workflows", defineEventHandler(async (event) => {
   if (!isPlainObject(body)) {
     throw createError({ statusCode: 400, statusMessage: "Request body must be a JSON object" });
   }
-  if (!body.name) throw createError({ statusCode: 400, statusMessage: "name is required" });
-  if (typeof body.name !== "string") {
+  if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 200) {
     throw createError({ statusCode: 400, statusMessage: "name must be a string" });
   }
   if (body.steps && (!Array.isArray(body.steps) || body.steps.some((step) => typeof step !== "string"))) {
     throw createError({ statusCode: 400, statusMessage: "steps must be an array of strings" });
+  }
+  if (body.steps && (body.steps.length > 32 || body.steps.some((step) => step.length > 100))) {
+    throw createError({ statusCode: 400, statusMessage: "A workflow may contain at most 32 steps of up to 100 characters" });
   }
   setResponseStatus(event, 201);
   return database.createWorkflow(body.name, body.steps ?? []);
@@ -191,8 +226,12 @@ router.patch("/api/runs/:id", defineEventHandler(async (event) => {
   if (!["PAUSED", "PREPARING", "CANCELLED"].includes(body.state)) {
     throw createError({ statusCode: 400, statusMessage: "Invalid run state" });
   }
-  if (!database.setRunState(id, body.state)) {
+  const result = database.setRunState(id, body.state);
+  if (result === "not_found") {
     throw createError({ statusCode: 404, statusMessage: "Run not found" });
+  }
+  if (result === "conflict") {
+    throw createError({ statusCode: 409, statusMessage: "Run state transition is not allowed" });
   }
   return database.getRun(id);
 }));
@@ -204,9 +243,43 @@ router.get("/api/audit", defineEventHandler((event) => {
 
 app.use(router.handler);
 
+app.use(defineEventHandler(async (event) => {
+  const url = new URL(event.req.url ?? "/", `http://${host}`);
+  if (url.pathname === "/health" || url.pathname.startsWith("/api/") || url.pathname === "/api") {
+    throw createError({ statusCode: 404, statusMessage: "API route not found" });
+  }
+  if (getMethod(event) !== "GET" && getMethod(event) !== "HEAD") {
+    throw createError({ statusCode: 405, statusMessage: "Method not allowed" });
+  }
+
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    throw createError({ statusCode: 400, statusMessage: "Invalid URL path" });
+  }
+  const requestedPath = pathname === "/" ? "/index.html" : pathname;
+  const filePath = resolve(webRoot, `.${requestedPath}`);
+  if (filePath !== webRoot && !filePath.startsWith(`${webRoot}${sep}`)) {
+    throw createError({ statusCode: 400, statusMessage: "Invalid URL path" });
+  }
+  let content: Buffer;
+  let contentType = contentTypes[extname(filePath)] ?? "application/octet-stream";
+  try {
+    content = await readFile(filePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (extname(pathname)) throw createError({ statusCode: 404, statusMessage: "Asset not found" });
+    content = await readFile(resolve(webRoot, "index.html"));
+    contentType = contentTypes[".html"];
+  }
+  setHeader(event, "cache-control", extname(pathname) && extname(pathname) !== ".html" ? "public, max-age=31536000, immutable" : "no-cache");
+  return send(event, content, contentType);
+}));
+
 const server = createServer(toNodeListener(app));
-server.listen(port, "127.0.0.1", () => {
-  console.log(`GENAI SANDWICH OS API listening on http://127.0.0.1:${port}`);
+server.listen(port, host, () => {
+  console.log(`GENAI SANDWICH OS listening on http://${host}:${port}`);
 });
 
 function shutdown() {
