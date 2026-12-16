@@ -1,0 +1,14 @@
+{
+  "name": "genai-sandwich-os",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@genai-sandwich/api & npm run dev --workspace=@genai-sandwich/web",
+    "build": "npm run build --workspace=@genai-sandwich/contracts && npm run build --workspace=@genai-sandwich/web",
+    "test": "npm run test --workspace=@genai-sandwich/api",
+    "typecheck": "npm run typecheck --workspace=@genai-sandwich/contracts && npm run typecheck --workspace=@genai-sandwich/web && npm run typecheck --workspace=@genai-sandwich/api"
+  }
+}

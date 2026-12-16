@@ -1,0 +1,56 @@
+openapi: 3.1.0
+info:
+  title: GENAI SANDWICH OS API
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      responses:
+        "200": { description: API health }
+  /api/status:
+    get:
+      responses:
+        "200": { description: Explicit component states }
+  /api/models:
+    get:
+      responses:
+        "200": { description: Model registry }
+    post:
+      responses:
+        "201": { description: Registered model }
+        "400": { description: Invalid model }
+  /api/knowledge/documents:
+    get:
+      responses:
+        "200": { description: Documents }
+    post:
+      responses:
+        "201": { description: Ingested document }
+        "413": { description: Document too large }
+  /api/knowledge/search:
+    get:
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: FTS5 matches }
+  /api/workflows:
+    get:
+      responses:
+        "200": { description: Workflow definitions }
+    post:
+      responses:
+        "201": { description: Workflow created }
+  /api/runs:
+    get:
+      responses:
+        "200": { description: Workflow runs }
+    post:
+      responses:
+        "201": { description: Run created }
+  /api/audit:
+    get:
+      responses:
+        "200": { description: Audit events }

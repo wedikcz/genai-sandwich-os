@@ -1,0 +1,33 @@
+asyncapi: 3.0.0
+info:
+  title: GENAI SANDWICH OS Events
+  version: 0.1.0
+channels:
+  workflowRun:
+    address: workflow.run
+    messages:
+      runEvent:
+        $ref: "#/components/messages/RunEvent"
+  audit:
+    address: audit.event
+    messages:
+      auditEvent:
+        $ref: "#/components/messages/AuditEvent"
+components:
+  messages:
+    RunEvent:
+      payload:
+        type: object
+        properties:
+          runId: { type: string }
+          workflowId: { type: string }
+          state:
+            enum: [RUNNING, PAUSED, COMPLETED, CANCELLED, FAILED]
+    AuditEvent:
+      payload:
+        type: object
+        properties:
+          action: { type: string }
+          actor: { type: string }
+          resourceType: { type: string }
+          resourceId: { type: string, nullable: true }
