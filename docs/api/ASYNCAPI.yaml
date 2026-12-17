@@ -1,13 +1,43 @@
 asyncapi: 3.0.0
 info:
   title: GENAI SANDWICH OS Events
-  version: 0.1.0
+  version: 0.2.0
 channels:
   workflowRun:
     address: workflow.run
     messages:
       runEvent:
         $ref: "#/components/messages/RunEvent"
+  agentTask:
+    address: agent.task
+    messages:
+      agentEvent:
+        $ref: "#/components/messages/AgentEvent"
+  modelLifecycle:
+    address: model.lifecycle
+    messages:
+      modelEvent:
+        $ref: "#/components/messages/ModelEvent"
+  gatewayDispatch:
+    address: gateway.dispatch
+    messages:
+      gatewayEvent:
+        $ref: "#/components/messages/GatewayEvent"
+  webhookDelivery:
+    address: webhook.delivery
+    messages:
+      webhookEvent:
+        $ref: "#/components/messages/WebhookEvent"
+  autonomousLoop:
+    address: orchestrator.loop
+    messages:
+      loopEvent:
+        $ref: "#/components/messages/AuditEvent"
+  reflectionLog:
+    address: orchestrator.reflection
+    messages:
+      reflectionEvent:
+        $ref: "#/components/messages/AuditEvent"
   audit:
     address: audit.event
     messages:
@@ -22,7 +52,36 @@ components:
           runId: { type: string }
           workflowId: { type: string }
           state:
-            enum: [RUNNING, PAUSED, COMPLETED, CANCELLED, FAILED]
+            enum: [PREPARING, RUNNING, PAUSED, COMPLETED, CANCELLED, FAILED]
+    AgentEvent:
+      payload:
+        type: object
+        properties:
+          taskId: { type: string }
+          agentId: { type: string }
+          modelUsed: { type: string }
+          status: { type: string }
+    ModelEvent:
+      payload:
+        type: object
+        properties:
+          modelId: { type: string }
+          slug: { type: string }
+          action: { enum: [downloaded, launched, stopped, auto_selected] }
+    GatewayEvent:
+      payload:
+        type: object
+        properties:
+          traceId: { type: string }
+          provider: { type: string }
+          latencyMs: { type: number }
+    WebhookEvent:
+      payload:
+        type: object
+        properties:
+          webhookId: { type: string }
+          eventType: { type: string }
+          success: { type: boolean }
     AuditEvent:
       payload:
         type: object

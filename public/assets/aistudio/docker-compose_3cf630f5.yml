@@ -1,0 +1,52 @@
+﻿version: '3.8'
+
+
+services:
+  ollama-engine:
+    image: ollama/ollama:latest
+    container_name: hermes_ollama_edge
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: always
+
+
+  studio-backend:
+    build: ./backend
+    container_name: localai_ops_backend_pro
+    ports:
+      - "8000:8000"
+    environment:
+      - OLLAMA_BASE_URL=http://ollama-engine:11434
+      - ENVIRONMENT=production
+    volumes:
+      - ./backend:/app
+      - lancedb_storage:/app/hermes_unified_lancedb
+    depends_on:
+      - ollama-engine
+    restart: always
+
+
+  studio-frontend:
+    build: ./frontend
+    container_name: localai_ops_frontend_pro
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - studio-backend
+    restart: always
+
+
+volumes:
+  ollama_data:
+  lancedb_storage:

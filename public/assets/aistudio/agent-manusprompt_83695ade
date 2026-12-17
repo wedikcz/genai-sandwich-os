@@ -1,0 +1,78 @@
+﻿# MASTER PROMPT — Aegis Mobile: defenzivní bezpečnostní platforma pro Android 15
+
+
+## Cíl
+Vytvoř, otestuj a sestav plně funkční nativní Android aplikaci (release .apk) jménem „Aegis Mobile — Command Center": 
+defenzivní mobilní bezpečnostní platforma (SOC v kapse) inspirovaná mou webovou aplikací Aegis 
+(TanStack Start + Convex; MITRE ATT&CK Mobile katalog, cases, playbooks, coverage validace, threat intel, file scanner).
+
+
+## Cílové zařízení (optimalizace first-class)
+- Telefon: Infinix Hot 50 Pro Plus (model X6880)
+- CPU: aarch64 (arm64-v8a) — build primárně pro tuto ABI
+- OS: Android 15 (API level 35), targetSdk 35, minSdk 31
+- Optimalizuj UI pro 6,78" AMOLED 120 Hz, tmavý taktický motiv (HUD styl, monospace akcenty — Archivo + IBM Plex Mono)
+
+
+## Technologie
+- Kotlin + Jetpack Compose (Material 3, dynamické barvy vypnuté — vlastní design systém)
+- Místní databáze: Room (SQL) — offline-first, veškerá data zůstávají na zařízení
+- DI: Hilt; async: Kotlin Coroutines + Flow
+- Síťová vrstva volitelná a výhradně pro uživatelem zadané threat-intel feedy (Retrofit + Ktor), žádná telemetrie
+- Sestav: ./gradlew assembleRelease, podepsaný APK (self-signed keystore, debug i release varianty), výstup zipalignovaný
+- Dodrž Android 15 chování: edge-to-edge enforcement, foreground service typy, omezení implicitních intentů
+
+
+## Moduly (1:1 z webového Aegis, vše defenzivní)
+1. ATT&CK katalog — 124 aktivních MITRE ATT&CK Mobile technik (offline JSON asset), vyhledávání, filtry podle platformy, 
+   badge MIT/DET/post-exploit, rozbalitelný detail, mapa na mitigace
+2. Cases — incidentní případy se statusovou linkou (New → Triage → Containment → Eradication → Recovery → Closed), 
+   severity styling, timeline
+3. Playbooks — vytváření playbooku z techniky s kroky odvozenými z mitigací, progress
+4. Coverage — validace pokrytí testy, PASS/FAIL/reset, progress bar, seed chybějících testů
+5. Threat Intel — lokální feed, webhook-ingest instrukce, relativní časy, kolaps detailů
+6. File Scanner — uživatel vybere soubor/log/APK z úložiště (SAF), aplikace spočítá Shannonovu entropii, 
+   vytáhne IOC (hash SHA-256/MD5, veřejné IP, domény, URL, e-maily, package names), 
+   heuristic flagy (keylogging, accessibility abuse, device admin/ransomware vzory, exfiltrační řetězce, obfuskace), 
+   verdikt ČISTÝ/PODEZŘELÝ/ŠKODLIVÝ se skóre 0–100 a mapováním na ATT&CK techniky
+   - POZOR: statická analýza dat, která si uživatel sám přinese; žádné prohledávání systému na pozadí, 
+     žádné root, žádné hromadné sbírání dat z telefonu
+7. AI Copilot (volitelný modul) — chat asistent řízený mixture-of-experts stylem: 
+   uživatel si připojí vlastní API klíč (OpenAI-compatible endpoint, např. free DeepSeek/Qwen přes OpenRouter) 
+   do Nastavení; klíč se ukládá výhradně v Android Keystore/EncryptedSharedPreferences; 
+   expertní routing: Threat Analyst / IR Coach / Code Auditor / ATT&CK Navigator
+8. Learning Lab (etický tutor) — výukové lekce útočných konceptů VÝHRADNĚ teoreticky a pro legální cvičná prostředí 
+   (HackTheBox/TryHackMe styl), s etickým rámcem, pojmy CEH okruhu, OWASP Top 10/ASVS auditor checklist, 
+   incident response playbook (detekce → containment → forenzní kroky → obnova), secret-scanner pro vlastní vložený kód
+
+
+## Bezpečnostní a etická omezení (tvrdá pravidla)
+- Žádná ofenzivní funkcionalita: žádné C2, exploit generátory, malware, reverse shelly, credential theft, 
+  Wi-Fi cracking, stealth/evasion, obfuskovaný ofenzivní kód
+- Aplikace nesmí skenovat celý OS ani sbírat data z jiných aplikací; jen statická analýza souborů vybraných uživatelem
+- Všechna data offline v Room DB; žádné sledování, žádné ads SDK, žádné third-party analytics
+- Přesně zdůvodni každé Android permission v manifestu (očekávám minimum: INTERNET jen pro volitelný feed/AI, 
+  READ_MEDIA kровě SAF nemusí být potřeba)
+
+
+## UX
+- Taktický HUD dashboard: stav zařízení, poslední skeny, otevřené cases, pokrytí %
+- Spodní navigace: Dashboard / ATT&CK / Operace / Skener / Laboratoř / Nastavení
+- Czech UI (cs) jako primární jazyk, EN fallback
+- Přístupnost: kontrast AA, targety min 48dp, podpora dynamického font scale
+
+
+## Dodávka (end-to-end)
+1. Scaffold projektu, design systém, navigace
+2. Data layer: Room entity/DAO pro techniques, cases, playbooks, validationTests, intelEvents, scanReports
+3. Jednotlivé moduly podle pořadí výše
+4. Jednotkové testy (JUnit + robolectric) pro IOC extrakci, entropii, scoring, ATT&CK mapping
+5. Sestav a ověř: assembleDebug + assembleRelease, unit testy zelené
+6. Výstup: podepsaný aegis-mobile-release.apk (arm64-v8a) + instalační instrukce 
+   (zapnout „Instalovat neznámé aplikace" pro souborový manažer, Play Protect upozornění u self-signed podpisu je očekávané)
+7. README: architektura, jak nahrát ATT&CK JSON, jak nastavit vlastní AI klíč, limitace (žádná system-wide ochrana; 
+   to umí jen MTD/EDR s privilegiy OS — aplikace je SOC pomůcka pro analýzu artifactů a incidentů)
+
+
+Neruš nic z výše uvedeného; pokud některý požadavek nejde na Androidu realizovat, 
+explicitně napiš proč a navrhni nejbližší bezpečnou alternativu.

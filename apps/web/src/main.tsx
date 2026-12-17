@@ -1,260 +1,285 @@
-import { StrictMode, useState } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, Link } from "@tanstack/react-router";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useNavigate, useRouterState } from "@tanstack/react-router";
+import type { AutonomousLoopRunRecord } from "@genai-sandwich/contracts";
+import {
+  Activity,
+  Bot,
+  Database,
+  GitBranch,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  ShieldCheck,
+  Trash2
+} from "lucide-react";
 import "./styles.css";
+import { api } from "./lib/api";
+import { useWorkspaceStore } from "./lib/workspaceStore";
+import { WorkspaceTabs } from "./components/WorkspaceTabs";
+import { WorkspaceChatPage } from "./pages/WorkspaceChatPage";
+import { MissionControl } from "./pages/MissionControl";
+import { AgentsPage } from "./pages/AgentsPage";
+import { ModelsPage } from "./pages/ModelsPage";
+import { WorkflowsPage } from "./pages/WorkflowsPage";
+import { GatewayPage } from "./pages/GatewayPage";
+import { WebhookSandboxPage } from "./pages/WebhookSandboxPage";
+import { McpPage } from "./pages/McpPage";
+import { KnowledgeMemoryDbPage } from "./pages/KnowledgeMemoryDbPage";
+import { RegistryObservabilityPage } from "./pages/RegistryObservabilityPage";
+import { SuperMoeDefensePage } from "./pages/SuperMoeDefensePage";
+import { HealthMonitorPage } from "./pages/HealthMonitorPage";
+import { ForgeStudioPage } from "./pages/ForgeStudioPage";
+import { WebRtpPage } from "./pages/WebRtpPage";
 
 const queryClient = new QueryClient();
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...init?.headers }
-  });
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(body || `HTTP ${response.status}`);
-  }
-  if (response.status === 204) return undefined as T;
-  return response.json();
-}
-
-type StatusCard = { name: string; status: string; detail: string };
-
-function StatusBadge({ status }: { status: string }) {
-  const tone = status === "READY" ? "ready" : status === "UNKNOWN" || status === "PREPARING" ? "prepare" : "disconnected";
-  return <span className={`badge ${tone}`}>{status}</span>;
-}
-
-function MissionControl() {
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["status"],
-    queryFn: () => api<Record<string, StatusCard>>("/api/status")
-  });
-
-  return (
-    <main>
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">GENAI SANDWICH OS</p>
-          <h1>Mission Control</h1>
-        </div>
-        <StatusBadge status={error ? "DISCONNECTED" : isLoading ? "PREPARING" : "READY"} />
-      </header>
-      {error && <div className="alert">API unavailable: {(error as Error).message}</div>}
-      <section className="grid">
-        {data ? Object.values(data).map((card) => (
-          <article className="card" key={card.name}>
-            <div className="card-title"><h2>{card.name}</h2><StatusBadge status={card.status} /></div>
-            <p>{card.detail}</p>
-          </article>
-        )) : !error && <article className="card"><div className="card-title"><h2>Runtime Status</h2><StatusBadge status="PREPARING" /></div><p>Loading local status...</p></article>}
-      </section>
-    </main>
-  );
-}
-
-function Knowledge() {
-  const queryClient = useQueryClient();
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [search, setSearch] = useState("");
-  const documents = useQuery({ queryKey: ["documents"], queryFn: () => api<any[]>("/api/knowledge/documents") });
-  const results = useQuery({
-    queryKey: ["knowledge-search", search],
-    queryFn: () => api<any[]>(`/api/knowledge/search?q=${encodeURIComponent(search)}`),
-    enabled: search.length > 1
-  });
-  const create = useMutation({
-    mutationFn: () => api("/api/knowledge/documents", { method: "POST", body: JSON.stringify({ title, content, source: "local-ui", mimeType: "text/plain" }) }),
-    onSuccess: () => { setTitle(""); setContent(""); queryClient.invalidateQueries({ queryKey: ["documents"] }); }
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/api/knowledge/documents/${id}`, { method: "DELETE" }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["documents"] });
-      queryClient.invalidateQueries({ queryKey: ["knowledge-search"] });
-    }
-  });
-
-  return (
-    <main>
-      <header className="page-header"><div><p className="eyebrow">LOCAL KNOWLEDGE</p><h1>Knowledge Center</h1></div></header>
-      <section className="two-column">
-        <form className="panel" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-          <h2>Ingest document</h2>
-          <label>Title<input value={title} onChange={(event) => setTitle(event.target.value)} required /></label>
-          <label>Content<textarea rows={8} value={content} onChange={(event) => setContent(event.target.value)} required /></label>
-          <button disabled={create.isPending || !title || !content}>{create.isPending ? "Ingesting..." : "Ingest locally"}</button>
-          {create.isError && <p role="alert">{create.error.message}</p>}
-        </form>
-        <section className="panel">
-          <h2>Recall</h2>
-          <input aria-label="Search knowledge" placeholder="Search FTS5..." value={search} onChange={(event) => setSearch(event.target.value)} />
-          <div className="list">
-            {search.length > 1 && results.data?.map((item) => <article key={item.documentId}><strong>{item.title}</strong><p>{item.excerpt}</p></article>)}
-            {search.length > 1 && results.data?.length === 0 && <p>No matches.</p>}
-          </div>
-        </section>
-      </section>
-      <section className="panel"><h2>Documents</h2><div className="list">
-        {documents.data?.map((document) => <article key={document.id}><strong>{document.title}</strong><span>{document.chunk_count} chunks</span><button className="small danger" disabled={remove.isPending} onClick={() => { if (window.confirm(`Delete "${document.title}"?`)) remove.mutate(document.id); }}>Delete</button></article>)}
-        {documents.data?.length === 0 && <p>No documents ingested.</p>}
-        {remove.isError && <p role="alert">{remove.error.message}</p>}
-      </div></section>
-    </main>
-  );
-}
-
-function Models() {
-  const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [provider, setProvider] = useState("");
-  const [license, setLicense] = useState("");
-  const [version, setVersion] = useState("");
-  const [capabilities, setCapabilities] = useState("");
-  const [parameters, setParameters] = useState("");
-  const [quantization, setQuantization] = useState("");
-  const [ramGb, setRamGb] = useState("");
-  const [vramGb, setVramGb] = useState("");
-  const [hash, setHash] = useState("");
-  const [downloadSource, setDownloadSource] = useState("");
-  const models = useQuery({ queryKey: ["models"], queryFn: () => api<any[]>("/api/models") });
-  const resetForm = () => {
-    setName(""); setProvider(""); setLicense(""); setVersion(""); setCapabilities("");
-    setParameters(""); setQuantization(""); setRamGb(""); setVramGb(""); setHash(""); setDownloadSource("");
-  };
-  const create = useMutation({
-    mutationFn: () => api("/api/models", { method: "POST", body: JSON.stringify({
-      name, provider, license, version: version || undefined,
-      capabilities: capabilities.split(",").map((item) => item.trim()).filter(Boolean),
-      parameters: parameters || undefined, quantization: quantization || undefined,
-      ramGb: ramGb ? Number(ramGb) : undefined, vramGb: vramGb ? Number(vramGb) : undefined,
-      hash: hash || undefined, downloadSource: downloadSource || undefined, status: "UNKNOWN"
-    }) }),
-    onSuccess: () => { resetForm(); queryClient.invalidateQueries({ queryKey: ["models"] }); queryClient.invalidateQueries({ queryKey: ["status"] }); }
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/api/models/${id}`, { method: "DELETE" }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["models"] }); queryClient.invalidateQueries({ queryKey: ["status"] }); }
-  });
-
-  return (
-    <main>
-      <header className="page-header"><div><p className="eyebrow">LOCAL REGISTRY</p><h1>Model Manager</h1></div></header>
-      <section className="two-column">
-        <form className="panel" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-          <h2>Register model</h2>
-          <label>Name<input value={name} onChange={(event) => setName(event.target.value)} required /></label>
-          <label>Provider<input value={provider} onChange={(event) => setProvider(event.target.value)} required /></label>
-          <label>License<input value={license} onChange={(event) => setLicense(event.target.value)} required /></label>
-          <label>Version<input value={version} onChange={(event) => setVersion(event.target.value)} placeholder="unknown if not specified" /></label>
-          <label>Capabilities<input value={capabilities} onChange={(event) => setCapabilities(event.target.value)} placeholder="text, vision, embeddings" /></label>
-          <label>Parameters<input value={parameters} onChange={(event) => setParameters(event.target.value)} placeholder="e.g. 7B" /></label>
-          <label>Quantization<input value={quantization} onChange={(event) => setQuantization(event.target.value)} /></label>
-          <label>RAM requirement (GB)<input type="number" min="0" step="any" value={ramGb} onChange={(event) => setRamGb(event.target.value)} /></label>
-          <label>VRAM requirement (GB)<input type="number" min="0" step="any" value={vramGb} onChange={(event) => setVramGb(event.target.value)} /></label>
-          <label>SHA-256 hash<input value={hash} onChange={(event) => setHash(event.target.value)} /></label>
-          <label>Download source<input type="url" value={downloadSource} onChange={(event) => setDownloadSource(event.target.value)} /></label>
-          <button disabled={create.isPending}>Register</button>
-          {create.isError && <p role="alert">{create.error.message}</p>}
-        </form>
-        <section className="panel"><h2>Registry</h2><div className="list">
-          {models.data?.map((model) => <article key={model.id}><strong>{model.name} {model.version !== "unknown" && `(${model.version})`}</strong><StatusBadge status={model.status} /><p>{model.provider} · {model.license} · {model.capabilities.join(", ") || "Capabilities unknown"}</p><button className="small danger" disabled={remove.isPending} onClick={() => { if (window.confirm(`Delete "${model.name}"?`)) remove.mutate(model.id); }}>Delete</button></article>)}
-          {models.data?.length === 0 && <p>No models registered.</p>}
-          {remove.isError && <p role="alert">{remove.error.message}</p>}
-        </div></section>
-      </section>
-    </main>
-  );
-}
-
-function Workflows() {
-  const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const workflows = useQuery({ queryKey: ["workflows"], queryFn: () => api<any[]>("/api/workflows") });
-  const runs = useQuery({ queryKey: ["runs"], queryFn: () => api<any[]>("/api/runs") });
-  const audit = useQuery({ queryKey: ["audit"], queryFn: () => api<any[]>("/api/audit?limit=50") });
-  const create = useMutation({
-    mutationFn: () => api("/api/workflows", { method: "POST", body: JSON.stringify({ name, steps: ["PLAN", "ROUTE", "EXECUTE", "VERIFY", "CRITIQUE", "REFINE", "FINALIZE"] }) }),
-    onSuccess: () => { setName(""); queryClient.invalidateQueries({ queryKey: ["workflows"] }); }
-  });
-  const run = useMutation({
-    mutationFn: (workflowId: string) => api("/api/runs", { method: "POST", body: JSON.stringify({ workflowId }) }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["runs"] });
-      queryClient.invalidateQueries({ queryKey: ["audit"] });
-    }
-  });
-  const cancel = useMutation({
-    mutationFn: (id: string) => api(`/api/runs/${id}`, { method: "PATCH", body: JSON.stringify({ state: "CANCELLED" }) }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["runs"] });
-      queryClient.invalidateQueries({ queryKey: ["audit"] });
-    }
-  });
-  return (
-    <main>
-      <header className="page-header"><div><p className="eyebrow">EXECUTION NOT IMPLEMENTED</p><h1>Workflow Center</h1></div></header>
-      <section className="two-column">
-        <form className="panel" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-          <h2>Create workflow</h2>
-          <label>Name<input value={name} onChange={(event) => setName(event.target.value)} required /></label>
-          <button>Save workflow</button>
-        </form>
-        <section className="panel"><h2>Definitions</h2><div className="list">
-          {workflows.data?.map((workflow) => <article key={workflow.id}><strong>{workflow.name}</strong><button className="small" disabled={run.isPending} onClick={() => run.mutate(workflow.id)}>Prepare run</button></article>)}
-          {workflows.data?.length === 0 && <p>No workflows defined.</p>}
-          {create.isError && <p role="alert">{create.error.message}</p>}
-          {run.isError && <p role="alert">{run.error.message}</p>}
-        </div></section>
-      </section>
-      <section className="panel"><h2>Run audit</h2><div className="list">
-        {runs.data?.map((run) => <article key={run.id}><strong>{run.workflow_name}</strong><StatusBadge status={run.state} /><span>{run.id.slice(0, 8)}</span>{["PREPARING", "PAUSED"].includes(run.state) && <button className="small danger" disabled={cancel.isPending} onClick={() => cancel.mutate(run.id)}>Cancel</button>}</article>)}
-        {runs.data?.length === 0 && <p>No runs.</p>}
-        {cancel.isError && <p role="alert">{cancel.error.message}</p>}
-      </div></section>
-      <section className="panel"><h2>Audit events</h2><div className="list">
-        {audit.data?.map((event) => <article key={event.id}><strong>{event.action}</strong><span>{event.resource_type}</span><time>{new Date(event.created_at).toLocaleString()}</time></article>)}
-        {audit.data?.length === 0 && <p>No audit events.</p>}
-      </div></section>
-    </main>
-  );
-}
-
 function RootLayout() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
+  const {
+    sidebarCollapsed,
+    toggleSidebar,
+    sessions,
+    activeSessionId,
+    startNewSession,
+    selectSession,
+    deleteSession,
+    inspectLoopFromHistory
+  } = useWorkspaceStore();
+
+  const loopsQuery = useQuery({
+    queryKey: ["autonomous-loops"],
+    queryFn: () => api<AutonomousLoopRunRecord[]>("/api/orchestrator/loops"),
+    staleTime: 15000
+  });
+
+  const isChatHome = pathname === "/";
+
+  const pageTitle =
+    pathname === "/" ? "All-in-One Workspace" :
+    pathname.startsWith("/console") ? "Mission Control" :
+    pathname.startsWith("/agents") ? "Omni Agent Mesh" :
+    pathname.startsWith("/models") ? "Models & Auto-Selector" :
+    pathname.startsWith("/forge") ? "Prompt Forge & RL Studio" :
+    pathname.startsWith("/workflows") ? "Autonomous Orchestrator" :
+    pathname.startsWith("/sandbox") ? "Webhook Sandbox & Web Search" :
+    pathname.startsWith("/gateway") ? "BiFrost Multi-AgentGateway" :
+    pathname.startsWith("/webrtp") ? "Adaptive WebRTP Mesh" :
+    pathname.startsWith("/knowledge") ? "Knowledge, Memory & Databases" :
+    pathname.startsWith("/mcp") ? "AllMCP Hub" :
+    pathname.startsWith("/defense") ? "SuperMoE & Aegis SOC" :
+    pathname.startsWith("/registry") ? "AllRegistry & Telemetry" :
+    pathname.startsWith("/system-health") ? "System Health & Connectivity" :
+    "Mission Control";
+
+  const isAgentsGroup = pathname.startsWith("/agents") || pathname.startsWith("/models") || pathname.startsWith("/forge");
+  const isOrchestrationGroup =
+    pathname.startsWith("/workflows") ||
+    pathname.startsWith("/sandbox") ||
+    pathname.startsWith("/gateway") ||
+    pathname.startsWith("/webrtp");
+  const isInfraGroup = pathname.startsWith("/knowledge") || pathname.startsWith("/mcp") || pathname.startsWith("/defense") || pathname.startsWith("/registry") || pathname.startsWith("/system-health");
+
   return (
-    <div className="app-shell">
-      <aside>
-        <div className="brand">GS<span>OS</span></div>
-        <nav>
-          <Link to="/console">Mission Control</Link>
-          <Link to="/knowledge">Knowledge</Link>
-          <Link to="/models">Models</Link>
-          <Link to="/workflows">Workflows</Link>
+    <div className={`os-shell ${sidebarCollapsed ? "is-collapsed" : ""}`}>
+      <aside className="os-sidebar">
+        <div className="flex items-center justify-between gap-2">
+          {!sidebarCollapsed && (
+            <div className="os-brand">
+              GENAI <span>SANDWICH</span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+            title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}
+            className="p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] border-0 bg-transparent cursor-pointer shrink-0"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            startNewSession();
+            navigate({ to: "/" });
+          }}
+          className={`os-btn-primary ${sidebarCollapsed ? "px-0 py-2.5 justify-center" : "w-full justify-start px-3 py-2"}`}
+          title="New Workspace Task"
+        >
+          <Plus size={15} />
+          {!sidebarCollapsed && <span>New Task</span>}
+        </button>
+
+        <nav className="os-nav" aria-label="Primary navigation">
+          {!sidebarCollapsed && <span className="os-nav-group-label">Workspace</span>}
+          <Link to="/" className={isChatHome ? "is-active" : ""} title="All-in-One Chat">
+            <MessageSquare size={15} />
+            {!sidebarCollapsed && <span>All-in-One Chat</span>}
+          </Link>
+          <Link to="/console" className={pathname.startsWith("/console") ? "is-active" : ""} title="Mission Control">
+            <Activity size={15} />
+            {!sidebarCollapsed && <span>Mission Control</span>}
+          </Link>
+          <Link to="/system-health" className={pathname.startsWith("/system-health") ? "is-active" : ""} title="System Health">
+            <ShieldCheck size={15} />
+            {!sidebarCollapsed && <span>System Health</span>}
+          </Link>
+
+          {!sidebarCollapsed && <span className="os-nav-group-label">Modules</span>}
+          <Link to="/agents" className={isAgentsGroup ? "is-active" : ""} title="Agents, Models & Forge">
+            <Bot size={15} />
+            {!sidebarCollapsed && <span>Agents, Models &amp; Forge</span>}
+          </Link>
+          <Link to="/workflows" className={isOrchestrationGroup ? "is-active" : ""} title="Orchestration & Net">
+            <GitBranch size={15} />
+            {!sidebarCollapsed && <span>Orchestration &amp; Net</span>}
+          </Link>
+          <Link to="/knowledge" className={isInfraGroup ? "is-active" : ""} title="Data, MCP & Security">
+            <Database size={15} />
+            {!sidebarCollapsed && <span>Data, MCP &amp; SOC</span>}
+          </Link>
         </nav>
+
+        {/* Recent Chat Sessions & Persisted Autonomous Runs */}
+        {!sidebarCollapsed && (
+          <div className="os-recent-tasks flex-1 min-h-0 flex flex-col gap-3 pt-2 border-t border-[var(--border-hairline)] overflow-y-auto">
+            {sessions.some((s) => s.turns.length > 0) && (
+              <div className="flex flex-col gap-1">
+                <span className="os-nav-group-label pt-1">Recent Sessions</span>
+                {sessions
+                  .filter((s) => s.turns.length > 0)
+                  .slice(0, 6)
+                  .map((sess) => (
+                    <div key={sess.id} className="group flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectSession(sess.id);
+                          navigate({ to: "/" });
+                        }}
+                        className={`flex-1 min-w-0 text-left px-2.5 py-1.5 rounded-md text-xs truncate border-0 cursor-pointer transition-colors ${
+                          sess.id === activeSessionId && isChatHome
+                            ? "bg-[var(--bg-active)] text-[var(--text-primary)] font-medium"
+                            : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {sess.title}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete session ${sess.title}`}
+                        onClick={() => deleteSession(sess.id)}
+                        className="opacity-0 group-hover:opacity-100 p-1 text-[var(--text-muted)] hover:text-[#f87171] border-0 bg-transparent cursor-pointer shrink-0"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {loopsQuery.data && loopsQuery.data.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="os-nav-group-label pt-1">Autonomous History</span>
+                {loopsQuery.data.slice(0, 5).map((loop) => (
+                  <button
+                    key={loop.id}
+                    type="button"
+                    onClick={() => {
+                      inspectLoopFromHistory(loop);
+                      navigate({ to: "/" });
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-md text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] truncate border-0 bg-transparent cursor-pointer"
+                    title={loop.objective}
+                  >
+                    {loop.objective}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </aside>
-      <div className="content"><Outlet /></div>
+
+      <div className="os-main-wrap">
+        <header className="os-topbar">
+          <div className="text-sm font-medium text-[var(--text-secondary)] whitespace-nowrap shrink-0 truncate">
+            GENAI SANDWICH OS / <span className="text-[var(--text-primary)]">{pageTitle}</span>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {isChatHome ? (
+              <Link to="/console" className="os-btn-secondary no-underline text-xs py-1.5 px-3">
+                Mission Control
+              </Link>
+            ) : (
+              <Link to="/" className="os-btn-primary no-underline text-xs py-1.5 px-3">
+                All-in-One Chat
+              </Link>
+            )}
+          </div>
+        </header>
+
+        <WorkspaceTabs />
+
+        <main className={`os-content ${isChatHome ? "is-chat-full" : ""}`}>
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }
 
 const rootRoute = createRootRoute({ component: RootLayout });
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: WorkspaceChatPage });
 const consoleRoute = createRoute({ getParentRoute: () => rootRoute, path: "/console", component: MissionControl });
-const knowledgeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: Knowledge });
-const modelsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/models", component: Models });
-const workflowsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/workflows", component: Workflows });
-const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: MissionControl });
+const agentsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/agents", component: AgentsPage });
+const modelsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/models", component: ModelsPage });
+const forgeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forge", component: ForgeStudioPage });
+const workflowsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/workflows", component: WorkflowsPage });
+const gatewayRoute = createRoute({ getParentRoute: () => rootRoute, path: "/gateway", component: GatewayPage });
+const webrtpRoute = createRoute({ getParentRoute: () => rootRoute, path: "/webrtp", component: WebRtpPage });
+const sandboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/sandbox", component: WebhookSandboxPage });
+const mcpRoute = createRoute({ getParentRoute: () => rootRoute, path: "/mcp", component: McpPage });
+const knowledgeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: KnowledgeMemoryDbPage });
+const registryRoute = createRoute({ getParentRoute: () => rootRoute, path: "/registry", component: RegistryObservabilityPage });
+const defenseRoute = createRoute({ getParentRoute: () => rootRoute, path: "/defense", component: SuperMoeDefensePage });
+const healthMonitorRoute = createRoute({ getParentRoute: () => rootRoute, path: "/system-health", component: HealthMonitorPage });
 
-const routeTree = rootRoute.addChildren([indexRoute, consoleRoute, knowledgeRoute, modelsRoute, workflowsRoute]);
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  consoleRoute,
+  agentsRoute,
+  defenseRoute,
+  modelsRoute,
+  forgeRoute,
+  workflowsRoute,
+  gatewayRoute,
+  webrtpRoute,
+  sandboxRoute,
+  mcpRoute,
+  knowledgeRoute,
+  registryRoute,
+  healthMonitorRoute
+]);
+
 const router = createRouter({ routeTree });
 
 declare module "@tanstack/react-router" {
-  interface Register { router: typeof router }
+  interface Register {
+    router: typeof router;
+  }
 }
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   </StrictMode>
 );

@@ -5,8 +5,18 @@ import { dirname, resolve } from "node:path";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const children = [
-  spawn(npm, ["run", "dev", "--workspace=@genai-sandwich/api"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" }),
-  spawn(npm, ["run", "dev", "--workspace=@genai-sandwich/web"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" })
+  spawn(npm, ["run", "dev", "--workspace=@genai-sandwich/api"], {
+    cwd: root,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    env: { ...process.env, PORT: process.env.API_PORT ?? "3001", HOST: process.env.API_HOST ?? "127.0.0.1" }
+  }),
+  spawn(npm, ["run", "dev", "--workspace=@genai-sandwich/web"], {
+    cwd: root,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    env: { ...process.env, PORT: "3000" }
+  })
 ];
 
 let stopping = false;

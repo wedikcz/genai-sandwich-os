@@ -1,24 +1,88 @@
 openapi: 3.1.0
 info:
-  title: GENAI SANDWICH OS API
-  version: 0.1.0
+  title: GENAI SANDWICH OS — Multi-AgentGateway, BiFrost & AllRegistry API
+  version: 0.2.0
+  description: Full-stack control plane API covering Open-Weight Model Catalog & Auto-Selection, Omni Multi-Agent Orchestrator, Knowledge FTS5, Memory Governance, All-Databases Inspector, AllMCP Hub, BiFrost Gateway, and Webhook Event Bus.
 paths:
   /health:
     get:
+      summary: Service health probe
       responses:
         "200": { description: API health }
   /api/status:
     get:
+      summary: Real component readiness map
       responses:
         "200": { description: Explicit component states }
+  /api/contracts:
+    get:
+      summary: Live API contract & schema summary
+      responses:
+        "200": { description: Contract manifest }
+  /api/openapi.json:
+    get:
+      summary: Machine-readable OpenAPI specification
+      responses:
+        "200": { description: OpenAPI JSON }
   /api/models:
     get:
+      summary: List registered models
       responses:
         "200": { description: Model registry }
     post:
+      summary: Register a custom model
       responses:
         "201": { description: Registered model }
         "400": { description: Invalid model }
+  /api/models/catalog:
+    get:
+      summary: Curated Open-Weight & Frontier GenAI Model Catalog
+      responses:
+        "200": { description: Catalog list }
+  /api/models/catalog/{slug}/download:
+    post:
+      summary: Download / stage open-weight model locally with SHA-256 manifest verification
+      responses:
+        "201": { description: Download job started/completed }
+  /api/models/downloads:
+    get:
+      summary: List model download jobs
+      responses:
+        "200": { description: Download jobs }
+  /api/models/auto-select:
+    post:
+      summary: Hardware- and task-aware automatic model type selector
+      responses:
+        "200": { description: Ranked model recommendations }
+  /api/models/{id}/launch:
+    post:
+      summary: Launch model runtime or probe local inference server
+      responses:
+        "200": { description: Model running or runtime status }
+  /api/models/{id}/stop:
+    post:
+      summary: Stop running model instance
+      responses:
+        "200": { description: Model stopped }
+  /api/agents:
+    get:
+      summary: List Omni multi-modular agents
+      responses:
+        "200": { description: Agents }
+    post:
+      summary: Create Omni agent profile
+      responses:
+        "201": { description: Created agent }
+  /api/agents/{id}/execute:
+    post:
+      summary: Execute autonomous agent task with model auto-selection, knowledge grounding, and MCP tools
+      responses:
+        "200": { description: Agent execution trace }
+  /api/agents/tasks:
+    get:
+      summary: List agent execution history
+      responses:
+        "200": { description: Agent tasks }
   /api/knowledge/documents:
     get:
       responses:
@@ -50,6 +114,164 @@ paths:
     post:
       responses:
         "201": { description: Run created }
+  /api/runs/{id}/execute:
+    post:
+      summary: Execute 7-phase autonomous multi-agent workflow run
+      responses:
+        "200": { description: Completed workflow run }
+  /api/memory:
+    get:
+      summary: List memory entries across working/episodic/semantic/procedural domains
+      responses:
+        "200": { description: Memory entries }
+    post:
+      summary: Store governed memory entry
+      responses:
+        "201": { description: Stored memory entry }
+  /api/databases:
+    get:
+      summary: All-Databases connectors and SQLite table introspection
+      responses:
+        "200": { description: Database connectors and tables }
+  /api/databases/tables/{table}/preview:
+    get:
+      summary: Read-only preview of table rows
+      responses:
+        "200": { description: Table rows }
+  /api/mcp/servers:
+    get:
+      summary: List AllMCP servers and tools
+      responses:
+        "200": { description: MCP servers }
+    post:
+      summary: Register custom MCP server
+      responses:
+        "201": { description: MCP server created }
+  /api/mcp/tools/execute:
+    post:
+      summary: Execute scoped MCP tool
+      responses:
+        "200": { description: Tool execution result }
+  /api/gateway/routes:
+    get:
+      summary: List BiFrost / Multi-AgentGateway routes
+      responses:
+        "200": { description: Gateway routes }
+    post:
+      summary: Create gateway route
+      responses:
+        "201": { description: Gateway route created }
+  /api/gateway/bifrost/dispatch:
+    post:
+      summary: Dispatch request through BiFrost multi-provider router
+      responses:
+        "200": { description: Dispatched completion }
+  /v1/chat/completions:
+    post:
+      summary: OpenAI/FastAPI-compatible Multi-AgentGateway chat completions endpoint
+      responses:
+        "200": { description: Completion response }
+  /api/webhooks:
+    get:
+      summary: List event-driven webhook subscriptions and deliveries
+      responses:
+        "200": { description: Webhooks }
+    post:
+      summary: Register outbound webhook subscription
+      responses:
+        "201": { description: Webhook registered }
+  /api/webhooks/inbound/{channel}:
+    post:
+      summary: Inbound event-driven webhook receiver triggering autonomous workflows
+      responses:
+        "202": { description: Inbound event accepted }
+  /api/registry/all:
+    get:
+      summary: Unified AllRegistry snapshot (models, catalog, agents, MCP, databases, providers, routes, webhooks)
+      responses:
+        "200": { description: Complete OS registry }
+  /api/observability:
+    get:
+      summary: Real-time server telemetry, counts, and latency metrics
+      responses:
+        "200": { description: Observability snapshot }
+  /api/events/stream:
+    get:
+      summary: Real-time SSE stream of OS domain events
+      responses:
+        "200": { description: text/event-stream }
+  /api/moe/runs:
+    get:
+      summary: List SuperMoE multi-expert + self-reflection runs
+      responses:
+        "200": { description: MoE runs }
+  /api/moe/run:
+    post:
+      summary: Execute SuperMoE developer/security team with self-reflection critique loop
+      responses:
+        "201": { description: Completed MoE synthesis }
+  /api/defense/scan:
+    post:
+      summary: Defensive static artifact scanner (Shannon entropy, IOC extraction, secret patterns, MITRE/OWASP mitigations)
+      responses:
+        "201": { description: Static scan report }
+  /api/defense/scans:
+    get:
+      summary: List defensive artifact scans
+      responses:
+        "200": { description: Scan reports }
+  /api/defense/cases:
+    get:
+      summary: List defensive incident cases
+      responses:
+        "200": { description: Cases }
+    post:
+      summary: Create defensive incident case
+      responses:
+        "201": { description: Created case }
+  /api/defense/playbooks:
+    get:
+      summary: List defensive mitigation playbooks
+      responses:
+        "200": { description: Playbooks }
+    post:
+      summary: Create mitigation playbook
+      responses:
+        "201": { description: Created playbook }
+  /api/orchestrator/loops:
+    get:
+      summary: List autonomous sub-agent orchestration loop runs with dynamic plans and reflection logs
+      responses:
+        "200": { description: Autonomous loop runs }
+  /api/orchestrator/autonomous-loop:
+    post:
+      summary: Execute autonomous sub-agent orchestration loop with dynamic step planning and real-time reflection logs
+      responses:
+        "201": { description: Completed autonomous loop run }
+  /api/web-search/playwright:
+    post:
+      summary: Execute SSRF-protected Playwright headless Chromium advanced web search and page extraction
+      responses:
+        "200": { description: Extracted search results and summary }
+  /api/web-search/history:
+    get:
+      summary: List Playwright web search history
+      responses:
+        "200": { description: Web search history }
+  /api/webhooks/rules:
+    get:
+      summary: List event-driven webhook trigger rules
+      responses:
+        "200": { description: Webhook trigger rules }
+    post:
+      summary: Create webhook trigger rule mapping channel/event to Omni Agent or Autonomous Loop
+      responses:
+        "201": { description: Created trigger rule }
+  /api/webhooks/sandbox/simulate:
+    post:
+      summary: Simulate HMAC-signed inbound webhook event triggering sub-agents and Playwright web search
+      responses:
+        "201": { description: Simulation trace result }
   /api/audit:
     get:
       responses:

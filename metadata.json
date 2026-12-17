@@ -1,0 +1,8 @@
+{
+  "name": "GENAI SANDWICH OS",
+  "description": "Local-first autonomous GenAI operating system with Omni multi-agent orchestration, open-weight model registry with auto-selection, BiFrost multi-agent gateway, AllMCP hub, webhook event bus, and multi-database governance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
